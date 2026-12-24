@@ -1,41 +1,25 @@
-import { Entity, Column, PrimaryColumn } from "typeorm";
-import {IsEmail, IsDate, Min, Max} from "class-validator";
-import {v4} from 'uuid'
+import { Column, Entity, PrimaryColumn } from 'typeorm';
 
-@Entity()
+@Entity('users')
 export class User {
+  @PrimaryColumn({ type: 'varchar', length: 36 })
+  uid: string;
 
-  constructor(fullname: string, password: string, birthday: Date, gender: string, user_email: string) {
-    this.uid = v4()
-    this.fullname = fullname
-    this.password = password
-    this.birthday = birthday
-    this.gender = gender
-    this.user_email = user_email
-  }
+  @Column({ type: 'varchar', length: 100 })
+  fullname: string;
 
-  @PrimaryColumn()
-  uid: string
+  @Column({ type: 'varchar', length: 255, unique: true })
+  email: string;
 
-  @Column()
-  @Max(20)
-  fullname: string
+  @Column({ type: 'boolean' })
+  emailVerified: boolean;
 
-  @Column()
-  @Min(6)
-  @Max(16)
-  password: string
+  @Column({ type: 'varchar', length: 200 })
+  passwordHash: string;
 
-  @Column()
-  @IsDate()
-  birthday: Date
+  @Column({ type: 'date', nullable: true })
+  birthday: string | null;
 
-  @Column()
-  gender: string
-
-  @Column()
-  @IsEmail()
-  user_email: string
-
+  @Column({ type: 'varchar', length: 50, nullable: true })
+  gender: string | null;
 }
-
