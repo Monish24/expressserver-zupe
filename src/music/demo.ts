@@ -115,8 +115,6 @@ const catalogue: Catalogue = {
   track: async (id) => find(tracks, id),
   tracks: async (ids) => ids.map((id) => find(tracks, id)),
   newReleases: async () => albums.slice(-8).map(summary),
-  artistsInGenre: async () => artists.slice(1),
-  albumsInGenre: async () => albums.filter((_, index) => index % 2 === 0).map(summary),
 };
 
 export const demoMusic: Music = {

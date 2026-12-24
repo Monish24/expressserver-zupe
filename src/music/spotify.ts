@@ -125,6 +125,8 @@ const quoted = (value: string) => `"${value.replace(/"/g, '')}"`;
 /** Spotify allows at most this many results per search. */
 const SEARCH_LIMIT = 10;
 const TRACKS_PER_REQUEST = 50;
+/** What Spotify calls the artist of a compilation. */
+const VARIOUS_ARTISTS = '0LyfQWJT6nXafLPZqxe9Of';
 /** Spotify doesn't want lasting copies of its data, so answers are only kept for a day. */
 const DAYS = 1;
 
@@ -181,37 +183,86 @@ export class SpotifyCatalogue implements Catalogue {
     );
   }
 
+  /** The best known albums first, then the rest, newest first. */
   async artistAlbums(id: string): Promise<Album[]> {
     return cached(`spotify:artist-albums:${spotifyId(id)}`, DAYS, async () => {
-      const albums: SpotifyAlbum[] = [];
+      const { name } = await this.artist(id);
+      const known = (await this.search('album', `artist:${quoted(name)}`)) as Album[];
+      const albums = known.filter((album) => album.artists.some((artist) => artist.id === id));
       for (let page = 0; page < 3; page++) {
         const reply = (await this.get(`artists/${id}/albums`, {
           include_groups: 'album,single',
           limit: '10',
           offset: String(page * 10),
         })) as Page<SpotifyAlbum>;
-        albums.push(...reply.items);
+        albums.push(...reply.items.map(toAlbum));
         if (!reply.next) break;
       }
-      return unique(albums.map(toAlbum), (album) => album.name);
+      return unique(albums, (album) => album.name).slice(0, 30);
     });
   }
 
   /** Spotify removed its top songs list in February 2026. Search puts popular songs first. */
   async artistTopTracks(id: string): Promise<Track[]> {
-    const { name } = await this.artist(id);
-    const found = (await this.search('track', `artist:${quoted(name)}`)) as Track[];
-    return found.filter((track) => track.artists.some((artist) => artist.id === id));
+    return cached(`spotify:artist-tracks:${spotifyId(id)}`, DAYS, async () => {
+      const { name } = await this.artist(id);
+      const pages = await Promise.all(
+        ['0', '10'].map((offset) =>
+          this.get('search', {
+            q: `artist:${quoted(name)}`,
+            type: 'track',
+            limit: String(SEARCH_LIMIT),
+            offset,
+          }),
+        ),
+      );
+      const found = pages.flatMap((page) => (page as SearchReply).tracks?.items ?? []);
+      return unique(
+        found
+          .filter((track) => track !== null)
+          .filter((track) => track.artists.some((artist) => artist.id === id))
+          .map((track) => toTrack(track, track.album)),
+        (track) => track.id,
+      ).slice(0, 10);
+    });
   }
 
-  /** Spotify removed related artists in 2024. These are the artists who share songs with them. */
+  /**
+   * Spotify removed related artists in 2024. Instead, look at playlists people made
+   * around this artist, and see who else keeps turning up in them.
+   */
   async relatedArtists(id: string): Promise<Artist[]> {
-    const tracks = await this.artistTopTracks(id);
-    const others = tracks.flatMap((track) => track.artists).filter((artist) => artist.id !== id);
-    const ids = unique(others, (artist) => artist.id).map((artist) => artist.id);
-    if (ids.length === 0) return [];
-    return cached(`spotify:related:${id}`, DAYS, async () => {
-      const reply = (await this.get('artists', { ids: ids.slice(0, 20).join(',') })) as {
+    return cached(`spotify:related:${spotifyId(id)}`, DAYS, async () => {
+      const { name } = await this.artist(id);
+      const searches = await Promise.all(
+        [`${name} radio`, `${name} mix`].map((query) => this.search('playlist', query)),
+      );
+      const picked = unique(
+        searches.flatMap((found) => (found as Playlist[]).slice(0, 3)),
+        (playlist) => playlist.id,
+      );
+      // A playlist that can't be opened just doesn't count.
+      const opened = await Promise.allSettled(picked.map((one) => this.playlist(one.id)));
+
+      const scores = new Map<string, { playlists: number; songs: number }>();
+      for (const result of opened) {
+        if (result.status === 'rejected') continue;
+        const mainArtists = result.value.tracks.items.map(({ track }) => track.artists[0]?.id);
+        for (const artistId of new Set(mainArtists)) {
+          if (!artistId || artistId === id || artistId === VARIOUS_ARTISTS) continue;
+          const score = scores.get(artistId) ?? { playlists: 0, songs: 0 };
+          score.playlists += 1;
+          score.songs += mainArtists.filter((one) => one === artistId).length;
+          scores.set(artistId, score);
+        }
+      }
+      const ids = [...scores]
+        .sort(([, a], [, b]) => b.playlists - a.playlists || b.songs - a.songs)
+        .slice(0, 15)
+        .map(([artistId]) => artistId);
+      if (ids.length === 0) return [];
+
+      const reply = (await this.get('artists', { ids: ids.join(',') })) as {
         artists: (SpotifyArtist | null)[];
       };
       return reply.artists.filter((artist) => artist !== null).map(toArtist);
@@ -258,23 +309,6 @@ export class SpotifyCatalogue implements Catalogue {
   /** Spotify removed its new releases list, but search can still find albums from the last two weeks. */
   async newReleases(): Promise<Album[]> {
     return (await this.search('album', 'tag:new')) as Album[];
-  }
-
-  async artistsInGenre(genre: string): Promise<Artist[]> {
-    return (await this.search('artist', `genre:${quoted(genre)}`)) as Artist[];
-  }
-
-  async albumsInGenre(genre: string): Promise<Album[]> {
-    return cached(`spotify:genre-albums:${genre}`, DAYS, async () => {
-      // Only songs can be searched by genre, so take the albums those songs are on.
-      const reply = (await this.get('search', {
-        q: `genre:${quoted(genre)}`,
-        type: 'track',
-        limit: String(SEARCH_LIMIT),
-      })) as { tracks: Page<SpotifyTrack | null> };
-      const albums = reply.tracks.items.flatMap((track) => (track ? [toAlbum(track.album)] : []));
-      return unique(albums, (album) => album.id);
-    });
   }
 
   // --- Talking to Spotify

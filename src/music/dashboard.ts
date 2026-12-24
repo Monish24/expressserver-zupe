@@ -40,7 +40,7 @@ export async function dashboardRows(
     items: await catalogue.newReleases(),
   }));
   if (preferences) {
-    const [artist1, artist2] = preferences.artists;
+    const [artist1, artist2, artist3] = preferences.artists;
     const [genre1, genre2, genre3] = preferences.genres;
     add(async () => ({
       key: 'bestOf',
@@ -60,16 +60,14 @@ export async function dashboardRows(
       key: 'discoverAlbums',
       title: 'Discover Albums',
       type: 'album',
-      items: await catalogue.albumsInGenre(genre2),
+      items: await similarAlbums(artist3),
     }));
     add(() => playlists('genre3', `${capital(genre3)} Playlists`, genre3));
     add(async () => ({
       key: 'artistsForYou',
       title: 'Artists For You',
       type: 'artist',
-      items: (await catalogue.artistsInGenre(genre1)).filter(
-        ({ id }) => !preferences.artists.includes(id),
-      ),
+      items: await catalogue.relatedArtists(artist1),
     }));
   }
   add(() => playlists('mood', 'Mood', 'mood'));

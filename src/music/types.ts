@@ -62,8 +62,6 @@ export interface Catalogue {
   /** Many at once. Songs that no longer exist are left out. */
   tracks(ids: string[]): Promise<Track[]>;
   newReleases(): Promise<Album[]>;
-  artistsInGenre(genre: string): Promise<Artist[]>;
-  albumsInGenre(genre: string): Promise<Album[]>;
 }
 
 /** Finds the video that plays a song. */

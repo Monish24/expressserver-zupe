@@ -27,7 +27,7 @@ Sign-up only asks for an emailed code when `GMAIL_USER` and `GMAIL_APP_PASSWORD`
 ## Limits to know about
 
 - YouTube allows 100 new song lookups a day. The server remembers each answer for 29 days, so replaying a song doesn't count again.
-- Spotify has removed related artists, artists' top songs, featured playlists and its new releases list. The server fills most of these gaps using Spotify's search.
+- Spotify has removed related artists, artists' top songs, featured playlists and its new releases list. The server fills most of these gaps using Spotify's search. Related artists are the ones who turn up most often in playlists people made around an artist.
 - Spotify's and YouTube's rules don't allow combining the two like this, so this setup is for private use. Going public needs a different song source: write another `Catalogue` (see `src/music/types.ts`) and return it from `createMusic()` in `src/music/index.ts`.
 
 ## Where things are

@@ -125,26 +125,74 @@ it('reads playlist songs from the new address and skips what is not a song', asy
   });
 });
 
-it("finds an artist's top songs and the artists they share songs with", async () => {
+it("finds an artist's top songs", async () => {
   const id = newId();
   const self = { id, name: 'Self', href: 'x' };
-  const friend = { id: 'friend', name: 'Friend', href: 'x' };
+  const other = { id: 'other', name: 'Other', href: 'x' };
   spotify((url) => {
-    if (url.pathname === '/v1/search') {
-      const items = [song('a', [self, friend]), song('b', [friend]), song('c', [self])];
-      return { body: { tracks: { items } } };
-    }
-    if (url.pathname === '/v1/artists') {
-      expect(url.searchParams.get('ids')).toBe('friend');
-      return { body: { artists: [friend] } };
-    }
-    return { body: { ...self, name: `Self ${id}` } };
+    if (url.pathname !== '/v1/search') return { body: self };
+    const items =
+      url.searchParams.get('offset') === '0'
+        ? [song('a', [self, other]), song('b', [other]), null]
+        : [song('a', [self]), song('c', [self])];
+    return { body: { tracks: { items } } };
   });
   const top = await catalogue().artistTopTracks(id);
   expect(top.map((track) => track.id)).toEqual(['a', 'c']);
-  expect(await catalogue().relatedArtists(id)).toEqual([
-    { id: 'friend', name: 'Friend', images: [], genres: [] },
-  ]);
+});
+
+it('relates artists who turn up in the same playlists, most often first', async () => {
+  const id = newId();
+  const by = (artistId: string) => ({ item: song('s', [{ id: artistId, name: 'N', href: 'x' }]) });
+  const playlists: Record<string, ReturnType<typeof by>[] | null> = {
+    [newId()]: [by('once'), by('once'), by('once'), by(id), by('twice')],
+    [newId()]: [by('twice')],
+    [newId()]: null, // can't be opened
+  };
+  const details = (playlistId: string) => ({
+    id: playlistId,
+    name: 'Mix',
+    description: null,
+    images: [],
+    owner: { id: 'sam', display_name: 'Sam' },
+  });
+  spotify((url) => {
+    const [, , kind, itemId, part] = url.pathname.split('/');
+    if (kind === 'search') {
+      return { body: { playlists: { items: Object.keys(playlists).map(details) } } };
+    }
+    if (part === 'items') {
+      const items = playlists[itemId];
+      return items ? { body: { total: items.length, items } } : { status: 403, body: {} };
+    }
+    if (kind === 'playlists') return { body: details(itemId) };
+    if (itemId) return { body: { id, name: `Self ${id}` } };
+    const ids = url.searchParams.get('ids')!.split(',');
+    return { body: { artists: ids.map((one) => ({ id: one, name: one })) } };
+  });
+  const related = await catalogue().relatedArtists(id);
+  expect(related.map((artist) => artist.id)).toEqual(['twice', 'once']);
+});
+
+it("puts an artist's best known albums first", async () => {
+  const id = newId();
+  const make = (name: string, artistId = id) => ({
+    ...album,
+    id: name,
+    name,
+    artists: [{ id: artistId, name: 'N', href: 'x' }],
+  });
+  spotify((url) => {
+    if (url.pathname === '/v1/search') {
+      return { body: { albums: { items: [make('Famous'), make('Not theirs', 'other')] } } };
+    }
+    if (url.pathname.endsWith('/albums')) {
+      return { body: { items: [make('New'), make('Famous')], next: null } };
+    }
+    return { body: { id, name: `Self ${id}` } };
+  });
+  const albums = await catalogue().artistAlbums(id);
+  expect(albums.map((one) => one.name)).toEqual(['Famous', 'New']);
 });
 
 it('loads a big library fifty songs at a time and leaves out deleted songs', async () => {
