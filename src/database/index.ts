@@ -1,140 +1,161 @@
-import { createConnection, Connection } from "typeorm";
-import { User } from "./models/user";
-import { preferences } from "./models/preferences"
-import e from "express";
-import { userlibrary } from "./models/user-library";
+import 'reflect-metadata';
+import { randomUUID } from 'node:crypto';
+import { DataSource, LessThan, MoreThan } from 'typeorm';
+import { config } from '../config';
+import { CachedLookup } from './models/cached-lookup';
+import { EmailCode } from './models/email-code';
+import { Preferences } from './models/preferences';
+import { Session } from './models/session';
+import { LibrarySong } from './models/user-library';
+import { User } from './models/user';
 
-let connection: Connection
+const entities = [User, Preferences, LibrarySong, Session, EmailCode, CachedLookup];
 
-export async function connectToDB() {
-  const cn = await createConnection({
-    type: 'mysql',
-    host: 'localhost',
-    port: 3308,
-    username: 'root',
-    password: '',
-    database: 'zupe',
-    entities: [
-      User,
-      preferences,
-      userlibrary
-    ],
-    synchronize: true
-  })
+let connection: DataSource;
 
-  connection = cn
+export async function connectToDB(
+  sqliteFile = config.demo ? 'zupe-demo.sqlite' : config.sqliteFile,
+) {
+  // synchronize creates the tables on first run. The table names are new, so a
+  // database left over from the 2022 version is not touched.
+  connection =
+    config.mysqlUrl && !config.demo
+      ? new DataSource({
+          type: 'mysql',
+          url: config.mysqlUrl,
+          charset: 'utf8mb4',
+          timezone: 'Z',
+          entities,
+          synchronize: true,
+        })
+      : new DataSource({
+          type: 'better-sqlite3',
+          database: sqliteFile,
+          entities,
+          synchronize: true,
+        });
+  await connection.initialize();
+  await deleteExpired();
 }
 
-export async function saveUser(user: User) {
-  const repo = connection.getRepository(User)
-
-  const exists = await repo.query(`SELECT * FROM user WHERE fullname = ?`, [user.fullname]) as User[]
-  if (exists.length === 0) {
-    repo.save(user)
-    console.log('saved user')
-  }
-  else{
-    console.log("ffffff")
-  }
+export async function disconnectDB() {
+  await connection.destroy();
 }
 
-export async function checkLogin(usernamecheck,passwordcheck){
-  const repo = connection.getRepository(User)
-
-  const exists = await repo.query(`select uid from user where user_email = ? and password = ?`, [usernamecheck,passwordcheck])
-  if(exists.length != 0){
-    return exists
-  }
-  else{
-    var yesno ="no"
-    return yesno
-  }
+async function deleteExpired() {
+  const expired = { expiresAt: LessThan(new Date()) };
+  await connection.getRepository(Session).delete(expired);
+  await connection.getRepository(EmailCode).delete(expired);
+  await connection.getRepository(CachedLookup).delete(expired);
 }
 
-export function uidusername(searchQuery) {
-  const search = searchQuery
-  console.log(search)
+// --- Accounts
+
+export async function findUserByEmail(email: string) {
+  return connection.getRepository(User).findOneBy({ email });
 }
 
-export async function savePreferences(pref: preferences) {
-  const repo = connection.getRepository(preferences)
-
-  const exists = await repo.query(`SELECT * FROM preferences WHERE uid = ?`, [pref.uid]) as preferences[]
-  if (exists.length === 0) {
-    repo.save(pref)
-    console.log('saved user preferences')
-  }
-}
-
-export async function getprefartist(uid: string) {
-  const repo = connection.getRepository(preferences)
-
-  const artists = await repo.query(`SELECT favartist1,favartist2,favartist3 FROM preferences WHERE uid = ?`, [uid]) as preferences[]
-  console.log(artists)
-  return artists
-}
-
-export async function getprefgenre(uid: string) {
-  const repo = connection.getRepository(preferences)
-
-  const favgenre = await repo.query(`SELECT favgenre1,favgenre2,favgenre3 FROM preferences WHERE uid = ?`, [uid]) as preferences[]
-  return favgenre
-}
-
-export async function saveToLibrary(userlib: userlibrary) {
-  const repo = connection.getRepository(userlibrary)
-
-  const exists = await repo.query(`SELECT * FROM userlibrary WHERE song_id = ?`, [userlib.song_id]) as userlibrary[]
-  if (exists.length === 0) {
-    repo.save(userlib)
-    console.log('saved song to library')
+/** Returns null if the email already has an account. */
+export async function saveUser(details: Omit<User, 'uid'>) {
+  const users = connection.getRepository(User);
+  const user = users.create({ ...details, uid: randomUUID() });
+  try {
+    await users.insert(user);
+    return user;
+  } catch (error) {
+    // Two sign-ups at the same moment: the database lets only one in.
+    if (await findUserByEmail(details.email)) return null;
+    throw error;
   }
 }
 
-export async function getSongsFromLib(uid:string) {
-  const repo = connection.getRepository(userlibrary)
-
-  const librarysongs = await repo.query(`SELECT song_id FROM userlibrary WHERE uid = ?`, [uid]) as userlibrary[]
-    console.log(librarysongs)
-    return librarysongs
+export async function saveSession(tokenHash: string, uid: string, expiresAt: Date) {
+  await connection.getRepository(Session).insert({ tokenHash, uid, expiresAt });
 }
 
-export async function getArtistsFromLib(uid:string) {
-  const repo = connection.getRepository(userlibrary)
-
-  const libraryartists = await repo.query(`SELECT artist_id FROM userlibrary WHERE uid = ?`, [uid]) as userlibrary[]
-    console.log(libraryartists)
-    return libraryartists
+export async function findSessionUser(tokenHash: string) {
+  const session = await connection
+    .getRepository(Session)
+    .findOneBy({ tokenHash, expiresAt: MoreThan(new Date()) });
+  return session && connection.getRepository(User).findOneBy({ uid: session.uid });
 }
 
-export async function getAlbumsFromLib(uid:string) {
-  const repo = connection.getRepository(userlibrary)
-
-  const libraryalbums = await repo.query(`SELECT album_id FROM userlibrary WHERE uid = ?`, [uid]) as userlibrary[]
-    console.log(libraryalbums)
-    return libraryalbums
+export async function deleteSession(tokenHash: string) {
+  await connection.getRepository(Session).delete({ tokenHash });
 }
 
-export async function getArtistLibSongs(uid:string,art_id:string) {
-  const repo = connection.getRepository(userlibrary)
+// --- Email codes
 
-  const libraryalbums = await repo.query(`SELECT song_id FROM userlibrary WHERE uid = ? and artist_id = ?`, [uid,art_id]) as userlibrary[]
-    console.log(libraryalbums)
-    return libraryalbums
+export async function saveEmailCode(email: string, codeHash: string, expiresAt: Date) {
+  await connection
+    .getRepository(EmailCode)
+    .save({ email, codeHash, expiresAt, attempts: 0, verifiedTokenHash: null });
 }
 
-export async function getAlbumLibSongs(uid:string,albm_id:string) {
-  const repo = connection.getRepository(userlibrary)
-
-  const libraryalbums = await repo.query(`SELECT song_id FROM userlibrary WHERE uid = ? and album_id = ?`, [uid,albm_id]) as userlibrary[]
-    console.log(libraryalbums)
-    return libraryalbums
+/** Counts the attempt first, so guessing many codes at once can't get past the limit. */
+export async function takeEmailCodeAttempt(email: string) {
+  const codes = connection.getRepository(EmailCode);
+  await codes.increment({ email }, 'attempts', 1);
+  return codes.findOneBy({ email, expiresAt: MoreThan(new Date()) });
 }
 
+export async function markEmailVerified(email: string, verifiedTokenHash: string, expiresAt: Date) {
+  await connection.getRepository(EmailCode).update({ email }, { verifiedTokenHash, expiresAt });
+}
 
+export async function isEmailVerified(email: string, verifiedTokenHash: string) {
+  return connection
+    .getRepository(EmailCode)
+    .existsBy({ email, verifiedTokenHash, expiresAt: MoreThan(new Date()) });
+}
 
+export async function deleteEmailCode(email: string) {
+  await connection.getRepository(EmailCode).delete({ email });
+}
 
+// --- Preferences
 
+export async function savePreferences(preferences: Preferences) {
+  await connection.getRepository(Preferences).save(preferences);
+}
 
+export async function getPreferences(uid: string) {
+  return connection.getRepository(Preferences).findOneBy({ uid });
+}
 
+// --- Library
 
+export async function isInLibrary(uid: string, trackId: string) {
+  return connection.getRepository(LibrarySong).existsBy({ uid, trackId });
+}
+
+export async function saveToLibrary(uid: string, trackId: string) {
+  await connection.getRepository(LibrarySong).save({ uid, trackId, savedAt: new Date() });
+}
+
+export async function getSongsFromLib(uid: string) {
+  const songs = await connection
+    .getRepository(LibrarySong)
+    .find({ where: { uid }, order: { savedAt: 'DESC' } });
+  return songs.map((song) => song.trackId);
+}
+
+export async function deleteFromLibrary(uid: string, trackId: string) {
+  await connection.getRepository(LibrarySong).delete({ uid, trackId });
+}
+
+// --- Cached lookups
+
+export async function getCached(key: string): Promise<unknown> {
+  const row = await connection
+    .getRepository(CachedLookup)
+    .findOneBy({ key, expiresAt: MoreThan(new Date()) });
+  return row ? JSON.parse(row.value) : undefined;
+}
+
+export async function setCached(key: string, value: unknown, days: number) {
+  const expiresAt = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
+  await connection
+    .getRepository(CachedLookup)
+    .save({ key, value: JSON.stringify(value), expiresAt });
+}

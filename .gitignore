@@ -27,3 +27,15 @@ build/
 
 # Misc
 .DS_Store
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Local databases
+*.sqlite
+*.sqlite-*
+
+# VS Code Local History
+.history/
