@@ -31,12 +31,13 @@ export class YouTubePlayer implements Player {
       videoSyndicated: 'true', // playable outside youtube.com
       maxResults: '1',
       q: `${track.name} ${track.artists.map((artist) => artist.name).join(' ')}`,
-      key: this.apiKey,
     }).toString();
 
     let reply: SearchReply;
     try {
-      reply = (await fetchJson('YouTube', url)) as SearchReply;
+      reply = (await fetchJson('YouTube', url, {
+        headers: { 'X-Goog-Api-Key': this.apiKey },
+      })) as SearchReply;
     } catch (error) {
       if (error instanceof ServiceError && /quota|rateLimit/i.test(error.body)) {
         throw new HttpError(

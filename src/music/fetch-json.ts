@@ -14,7 +14,6 @@ export async function fetchJson(
     status = response.status;
     body = await response.text();
   } catch (error) {
-    // The path only: the rest of the address can hold an API key.
     console.error(`${service} did not answer (${url.pathname}):`, error);
     throw new HttpError(502, `${service} is not answering right now.`);
   }
