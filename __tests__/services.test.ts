@@ -259,8 +259,34 @@ it('looks each song up on YouTube only once', async () => {
     'abc',
   ]);
   expect(await player.findVideo(track)).toBe('abc');
-  expect(asked).toHaveLength(1);
-  expect(asked[0].searchParams.get('q')).toBe('Song Artist');
+  const searches = asked.filter((url) => url.pathname.endsWith('/search'));
+  expect(searches).toHaveLength(1);
+  expect(searches[0].searchParams.get('q')).toBe('Song Artist');
+});
+
+it('picks the video that is as long as the song', async () => {
+  const lengths = { teaser: 'PT53S', loop: 'PT1H0M5S', right: 'PT4M20S' };
+  const find = async (duration_ms: number, detailsStatus = 200) => {
+    internet((url) =>
+      url.pathname.endsWith('/search')
+        ? { body: { items: Object.keys(lengths).map((videoId) => ({ id: { videoId } })) } }
+        : {
+            status: detailsStatus,
+            body: {
+              items: Object.entries(lengths).map(([id, duration]) => ({
+                id,
+                contentDetails: { duration },
+              })),
+            },
+          },
+    );
+    return new YouTubePlayer('key').findVideo({ ...zupeTrack(newId()), duration_ms });
+  };
+  expect(await find(262_000)).toBe('right');
+  expect(await find(3_600_000)).toBe('loop');
+  // Nothing fits, or the lengths can't be read: YouTube's first result.
+  expect(await find(120_000)).toBe('teaser');
+  expect(await find(262_000, 500)).toBe('teaser');
 });
 
 it('explains YouTube problems, and does not remember them', async () => {
